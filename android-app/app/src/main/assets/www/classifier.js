@@ -239,11 +239,13 @@
     const contextTags = Array.isArray(opts.contextTags) ? opts.contextTags : [];
     const calibration = computeCalibration(opts.history);
 
-    if (!analysis || !analysis.ok) {
+    if (!analysis || !analysis.ok || analysis.cryDetected === false) {
       return {
         valid: false,
+        cryDetected: false,
+        noDetectionReason: analysis ? (analysis.noDetectionReason || analysis.quality || 'no_cry') : 'no_cry',
         quality: analysis ? analysis.quality : 'too_quiet',
-        reason: 'Insufficient voiced cry signal detected.'
+        reason: 'No infant cry detected.'
       };
     }
 
@@ -251,119 +253,119 @@
     const f0Shift = (AGE_F0_OFFSET[ageGroup] || 0) + calibration.f0Offset;
     const adjPitch = f.medianPitch > 0 ? f.medianPitch - f0Shift : 0;
 
-    // Raw log-evidence accumulators (additive evidence per cause)
-    const logits = { hunger: 0.15, tired: 0.1, pain: 0, gas: 0.05, attention: 0.25 };
+    // Raw log-evidence accumulators (balanced ceilings across all 5 causes)
+    const logits = { hunger: 0.25, tired: 0.15, pain: 0.0, gas: 0.10, attention: 0.30 };
     const evidence = { hunger: [], tired: [], pain: [], gas: [], attention: [] };
 
     function addEv(cat, weight, reason, key, args) {
       logits[cat] += weight;
-      if (weight >= 0.32 && reason) {
+      if (weight >= 0.30 && reason) {
         evidence[cat].push({ weight, reason, key, args: args || [] });
       }
     }
 
+    // Gate for pain-specific spectral/perturbation signals so normal-pitch room noise never falsely defaults to Discomfort/Pain
+    const hasHighPitchDistress = adjPitch >= 490 || f.hyperphonationRatio >= 0.10;
+    const painVoiceGate = hasHighPitchDistress ? 1.0 : 0.35;
+
     // 1. Fundamental Frequency (F0)
     if (adjPitch > 0) {
       const hz = Math.round(f.medianPitch);
-      addEv('pain', rampUp(adjPitch, 480, 650) * 1.4, `High baseline pitch (${hz} Hz)`, 'highPitch', [hz]);
-      addEv('hunger', bandScore(adjPitch, 435, 62) * 1.0, `Typical hunger pitch range (${hz} Hz)`, 'hungerPitch', [hz]);
-      addEv('tired', rampDown(adjPitch, 290, 410) * 1.35, `Lower sleepy pitch (${hz} Hz)`, 'tiredPitch', [hz]);
-      addEv('attention', bandScore(adjPitch, 390, 70) * 0.7, `Moderate fussing pitch (${hz} Hz)`, 'modPitch', [hz]);
-      addEv('gas', bandScore(adjPitch, 465, 95) * 0.55, null);
+      addEv('pain', rampUp(adjPitch, 505, 670) * 1.35, `High baseline pitch (${hz} Hz)`, 'highPitch', [hz]);
+      addEv('hunger', bandScore(adjPitch, 425, 72) * 1.10, `Typical hunger pitch range (${hz} Hz)`, 'hungerPitch', [hz]);
+      addEv('tired', rampDown(adjPitch, 285, 405) * 1.35, `Lower sleepy pitch (${hz} Hz)`, 'tiredPitch', [hz]);
+      addEv('attention', bandScore(adjPitch, 385, 78) * 0.85, `Moderate fussing pitch (${hz} Hz)`, 'modPitch', [hz]);
+      addEv('gas', bandScore(adjPitch, 455, 90) * 0.55, null);
     }
 
     // 2. Hyperphonation (> 650 Hz episodes — strong acute pain/distress indicator)
-    if (f.hyperphonationRatio > 0.08) {
-      const w = rampUp(f.hyperphonationRatio, 0.08, 0.45) * 1.75;
+    if (f.hyperphonationRatio > 0.10) {
+      const w = rampUp(f.hyperphonationRatio, 0.10, 0.40) * 1.95;
       const pctHyper = Math.round(f.hyperphonationRatio * 100);
       addEv('pain', w, `Hyperphonated peaks (${pctHyper}% > 650 Hz)`, 'hyper', [pctHyper]);
     }
 
     // 3. Pitch Contour Inside Bouts: Arched Melody (Hunger) vs Descending Droop (Tired)
     if (f.meanArchScore > 0.05) {
-      addEv('hunger', rampUp(f.meanArchScore, 0.05, 0.22) * 1.65, `Arched rise-fall pitch melody`, 'arch');
+      addEv('hunger', rampUp(f.meanArchScore, 0.05, 0.22) * 1.60, `Arched rise-fall pitch melody`, 'arch');
     }
     if (f.meanPitchSlopeHzPerSec < -8) {
       const s = Math.round(f.meanPitchSlopeHzPerSec);
-      addEv('tired', rampUp(-f.meanPitchSlopeHzPerSec, 8, 52) * 1.7, `Descending wail contour (${s} Hz/s)`, 'descSlope', [s]);
+      const lowBonus = adjPitch > 0 && adjPitch < 370 ? 0.45 : 0;
+      addEv('tired', rampUp(-f.meanPitchSlopeHzPerSec, 8, 45) * 1.85 + lowBonus, `Descending wail contour (${s} Hz/s)`, 'descSlope', [s]);
       logits.hunger -= rampUp(-f.meanPitchSlopeHzPerSec, 14, 55) * 0.45;
     }
-    if (f.pitchCv < 0.14 && adjPitch > 470) {
-      addEv('pain', rampDown(f.pitchCv, 0.05, 0.16) * 0.9, `Sustained tense high pitch`, 'tenseFlat');
+    if (f.pitchCv < 0.14 && adjPitch > 495) {
+      addEv('pain', rampDown(f.pitchCv, 0.05, 0.16) * 0.85, `Sustained tense high pitch`, 'tenseFlat');
     }
 
     // 4. Onset Attack Sharpness (Abrupt spike vs gradual ramp)
     if (f.meanOnsetSharpness > 0) {
-      addEv('pain', rampUp(f.meanOnsetSharpness, 0.48, 0.92) * 1.3, `Sudden sharp cry onset`, 'sharpOnset');
-      addEv('gas', rampUp(f.meanOnsetSharpness, 0.36, 0.85) * 1.15, `Abrupt burst onset`, 'burstOnset');
+      addEv('pain', rampUp(f.meanOnsetSharpness, 0.54, 0.94) * 1.05 * painVoiceGate, `Sudden sharp cry onset`, 'sharpOnset');
+      addEv('gas', rampUp(f.meanOnsetSharpness, 0.38, 0.86) * 1.10, `Abrupt burst onset`, 'burstOnset');
       addEv('tired', rampDown(f.meanOnsetSharpness, 0.12, 0.48) * 1.05, `Gradual, drawn-out onset`, 'gradualOnset');
-      addEv('hunger', bandScore(f.meanOnsetSharpness, 0.34, 0.14) * 0.55, null);
+      addEv('hunger', bandScore(f.meanOnsetSharpness, 0.34, 0.15) * 0.55, null);
     }
 
     // 5. Temporal Bout Structure (Choppiness / Bout Rate / Bout Duration)
     if (f.boutCount > 0) {
       const durStr = f.meanBoutDurSec.toFixed(1);
-      // Staccato choppy bursts -> gas/colic
-      addEv('gas', rampUp(f.boutRatePerSec, 0.65, 1.2) * 2.15, `Choppy staccato bursts (${f.boutCount} bouts, ${durStr}s avg)`, 'choppyBouts', [f.boutCount, durStr]);
-      addEv('gas', rampDown(f.meanBoutDurSec, 0.35, 0.85) * 1.45, null);
+      addEv('gas', rampUp(f.boutRatePerSec, 0.65, 1.2) * 2.05, `Choppy staccato bursts (${f.boutCount} bouts, ${durStr}s avg)`, 'choppyBouts', [f.boutCount, durStr]);
+      addEv('gas', rampDown(f.meanBoutDurSec, 0.35, 0.80) * 1.30, null);
 
-      // Penalize hunger on rapid staccato chopping (hunger is steady 1-1.7s cry-breathe-cry)
-      if (f.boutRatePerSec > 0.78) {
-        logits.hunger -= rampUp(f.boutRatePerSec, 0.78, 1.25) * 0.85;
+      if (f.boutRatePerSec > 0.82) {
+        logits.hunger -= rampUp(f.boutRatePerSec, 0.82, 1.30) * 0.75;
       }
 
-      // Rhythmic moderate bouts (~1.0 - 1.7s) -> hunger
-      addEv('hunger', bandScore(f.meanBoutDurSec, 1.35, 0.36) * 1.25, `Rhythmic cry cycles (${durStr}s per bout)`, 'rhythmicBouts', [durStr]);
+      addEv('hunger', bandScore(f.meanBoutDurSec, 1.25, 0.45) * 1.25, `Rhythmic cry cycles (${durStr}s per bout)`, 'rhythmicBouts', [durStr]);
 
-      // Prolonged drawn-out wails (> 1.65s) -> tired or pain
       if (f.meanBoutDurSec > 1.65) {
-        if (adjPitch > 490) {
+        if (adjPitch > 505) {
           const maxStr = f.maxBoutDurSec.toFixed(1);
-          addEv('pain', rampUp(f.meanBoutDurSec, 1.7, 3.2) * 1.1, `Prolonged intense cry (${maxStr}s max)`, 'longPain', [maxStr]);
+          addEv('pain', rampUp(f.meanBoutDurSec, 1.7, 3.2) * 0.95, `Prolonged intense cry (${maxStr}s max)`, 'longPain', [maxStr]);
         } else {
-          addEv('tired', rampUp(f.meanBoutDurSec, 1.65, 2.8) * 1.35, `Long drawn-out wails (${durStr}s avg)`, 'longTired', [durStr]);
+          addEv('tired', rampUp(f.meanBoutDurSec, 1.65, 2.8) * 1.30, `Long drawn-out wails (${durStr}s avg)`, 'longTired', [durStr]);
         }
       }
 
-      // Intermittent light fussing (low duty cycle, mild intensity) -> attention
-      addEv('attention', bandScore(f.dutyCycle, 0.34, 0.14) * 0.9, `Intermittent fussing with pauses`, 'intermittent');
+      addEv('attention', bandScore(f.dutyCycle, 0.34, 0.16) * 1.00, `Intermittent fussing with pauses`, 'intermittent');
     }
 
     // 6. Harmonics-to-Noise Ratio (HNR) & Perturbation (Jitter / Shimmer)
     if (f.meanHnrDb !== 0) {
       const hnrStr = f.meanHnrDb.toFixed(1);
-      addEv('hunger', rampUp(f.meanHnrDb, 10, 19) * 1.05, `Clear harmonic tone (HNR ${hnrStr} dB)`, 'clearHnr', [hnrStr]);
-      addEv('attention', rampUp(f.meanHnrDb, 8, 17) * 0.5, null);
-      addEv('pain', rampDown(f.meanHnrDb, 2, 11.5) * 1.0, `Strained/dysphonic voice (HNR ${hnrStr} dB)`, 'strainedPain', [hnrStr]);
-      addEv('gas', rampDown(f.meanHnrDb, 2, 12.2) * 1.1, `Strained vocal texture (HNR ${hnrStr} dB)`, 'strainedGas', [hnrStr]);
+      addEv('hunger', rampUp(f.meanHnrDb, 8.5, 18) * 1.05, `Clear harmonic tone (HNR ${hnrStr} dB)`, 'clearHnr', [hnrStr]);
+      addEv('attention', rampUp(f.meanHnrDb, 7.5, 16) * 0.65, null);
+      addEv('pain', rampDown(f.meanHnrDb, 1.5, 9.5) * 0.85 * painVoiceGate, `Strained/dysphonic voice (HNR ${hnrStr} dB)`, 'strainedPain', [hnrStr]);
+      addEv('gas', rampDown(f.meanHnrDb, 1.5, 11.5) * 1.05, `Strained vocal texture (HNR ${hnrStr} dB)`, 'strainedGas', [hnrStr]);
     }
-    if (f.jitterPct > 1.1) {
+    if (f.jitterPct > 1.3) {
       const jitStr = f.jitterPct.toFixed(1);
-      addEv('pain', rampUp(f.jitterPct, 1.2, 3.8) * 0.9, `High pitch instability (jitter ${jitStr}%)`, 'jitterPain', [jitStr]);
-      addEv('gas', rampUp(f.jitterPct, 1.1, 3.6) * 0.85, `Irregular strained vocal cycles`, 'jitterGas');
+      addEv('pain', rampUp(f.jitterPct, 1.5, 4.2) * 0.75 * painVoiceGate, `High pitch instability (jitter ${jitStr}%)`, 'jitterPain', [jitStr]);
+      addEv('gas', rampUp(f.jitterPct, 1.3, 3.8) * 0.80, `Irregular strained vocal cycles`, 'jitterGas');
     }
 
-    // 7. Spectral Brightness, Flatness & High-Freq Strain
+    // 7. Spectral Brightness, Flatness & High-Freq Strain (within 210-3400 Hz cry band)
     const centHz = Math.round(f.meanCentroid);
-    addEv('pain', rampUp(f.meanCentroid, 1600, 2600) * 0.95, `Bright harsh spectrum (${centHz} Hz)`, 'brightSpec', [centHz]);
-    addEv('tired', rampDown(f.meanCentroid, 1350, 2250) * 0.85, `Softer, warmer spectral tone`, 'warmSpec');
-    addEv('gas', rampUp(f.meanFlatness, 0.05, 0.25) * 1.05, `Higher breath/grunt noise texture`, 'gruntNoise');
-    addEv('pain', rampUp(f.meanStrainRatio, 0.20, 0.50) * 0.85, `Strong upper-band vocal tension`, 'upperTension');
+    addEv('pain', rampUp(f.meanCentroid, 1750, 2650) * 0.80 * painVoiceGate, `Bright harsh spectrum (${centHz} Hz)`, 'brightSpec', [centHz]);
+    addEv('tired', rampDown(f.meanCentroid, 1250, 2100) * 0.80, `Softer, warmer spectral tone`, 'warmSpec');
+    addEv('gas', rampUp(f.meanFlatness, 0.05, 0.25) * 0.95, `Higher breath/grunt noise texture`, 'gruntNoise');
+    addEv('pain', rampUp(f.meanStrainRatio, 0.24, 0.55) * 0.75 * painVoiceGate, `Strong upper-band vocal tension`, 'upperTension');
 
     // 8. Downsampled LPC Formants (F1 & F2-F1 spread)
     if (f.medianF1 > 0) {
       const f1Hz = Math.round(f.medianF1);
-      addEv('pain', rampUp(f.medianF1, 700, 1050) * 1.05, `Tense raised F1 formant (${f1Hz} Hz)`, 'highF1', [f1Hz]);
-      addEv('hunger', bandScore(f.medianF1, 560, 130) * 0.55, null);
+      addEv('pain', rampUp(f.medianF1, 740, 1080) * 0.85 * painVoiceGate, `Tense raised F1 formant (${f1Hz} Hz)`, 'highF1', [f1Hz]);
+      addEv('hunger', bandScore(f.medianF1, 560, 140) * 0.55, null);
     }
     if (f.formantSpread > 0) {
-      addEv('tired', rampUp(f.formantSpread, 950, 1450) * 0.85, `Open relaxed vocal-tract spacing`, 'openSpread');
+      addEv('tired', rampUp(f.formantSpread, 950, 1450) * 0.80, `Open relaxed vocal-tract spacing`, 'openSpread');
     }
 
     // 9. MFCC Roughness & Dynamics
     if (f.mfccRoughness > 0) {
-      addEv('pain', rampUp(f.mfccRoughness, 2.2, 4.6) * 0.6, null);
-      addEv('gas', rampUp(f.mfccDynamics, 0.32, 0.95) * 0.95, `Rapidly shifting cepstral timbre`, 'mfccDyn');
+      addEv('pain', rampUp(f.mfccRoughness, 2.5, 4.8) * 0.50 * painVoiceGate, null);
+      addEv('gas', rampUp(f.mfccDynamics, 0.34, 0.95) * 0.90, `Rapidly shifting cepstral timbre`, 'mfccDyn');
     }
 
     // Bioacoustic Softmax Probabilities (clinical evidence rules)
@@ -372,19 +374,19 @@
     // Trained Donate-a-Cry ML Ensemble Probabilities (702 real infant cries)
     const mlProbs = predictTrainedModel(f, f0Shift);
 
-    // Hybrid combination: 66% trained real-cry ML model + 34% bioacoustic log-evidence
+    // Hybrid combination: 55% trained real-cry ML model + 45% bioacoustic log-evidence
     const combinedBaseLogits = {};
     for (let i = 0; i < CATEGORIES.length; i++) {
       const k = CATEGORIES[i];
       const bioLp = Math.log(Math.max(1e-6, bioProbs[k]));
       if (mlProbs && mlProbs[k] > 0) {
         const mlLp = Math.log(Math.max(1e-6, mlProbs[k]));
-        combinedBaseLogits[k] = 0.66 * mlLp + 0.34 * bioLp;
+        combinedBaseLogits[k] = 0.55 * mlLp + 0.45 * bioLp;
       } else {
         combinedBaseLogits[k] = bioLp;
       }
     }
-    const audioProbs = softmax(combinedBaseLogits, 0.90);
+    const audioProbs = softmax(combinedBaseLogits, 0.88);
 
     // Optional Parent Context Log-Prior Adjustments (kept separate so user sees pure audio vs combined)
     const combinedLogits = Object.assign({}, combinedBaseLogits);

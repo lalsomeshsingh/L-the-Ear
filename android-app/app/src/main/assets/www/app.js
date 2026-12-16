@@ -42,10 +42,18 @@
   const errorBox = document.getElementById('errorBox');
 
   const resultsSection = document.getElementById('resultsSection');
+  const noDetectCard = document.getElementById('noDetectCard');
+  const noDetectTitle = document.getElementById('noDetectTitle');
+  const noDetectDesc = document.getElementById('noDetectDesc');
+  const noDetectRetryBtn = document.getElementById('noDetectRetryBtn');
+  const detectedWrap = document.getElementById('detectedWrap');
   const confidenceBadge = document.getElementById('confidenceBadge');
   const qualityBadge = document.getElementById('qualityBadge');
+  const noiseFilterBadge = document.getElementById('noiseFilterBadge');
   const speakBtn = document.getElementById('speakBtn');
   const speakChecklistBtn = document.getElementById('speakChecklistBtn');
+  const playFilteredBtn = document.getElementById('playFilteredBtn');
+  const playRawBtn = document.getElementById('playRawBtn');
   const ttsNotice = document.getElementById('ttsNotice');
   const downloadWavBtn = document.getElementById('downloadWavBtn');
   const newRecordingBtn = document.getElementById('newRecordingBtn');
@@ -93,6 +101,8 @@
   let currentAnalysis = null;
   let currentClassification = null;
   let currentWavUrl = null;
+  let currentFilteredWavUrl = null;
+  let playbackMode = 'filtered';
   let currentLogId = null;
   let isSpeaking = false;
 
@@ -133,7 +143,12 @@
     newRecordingBtn.textContent = t.btnNewRec;
     speakBtn.textContent = t.btnSpeak;
     speakBtn.classList.remove('speaking');
+    speakChecklistBtn.textContent = t.btnSpeak;
     speakChecklistBtn.classList.remove('speaking');
+    playFilteredBtn.textContent = t.playFiltered;
+    playRawBtn.textContent = t.playRaw;
+    noDetectTitle.textContent = t.noDetectTitle;
+    noDetectRetryBtn.textContent = t.noDetectRetry;
     document.getElementById('feedbackPromptText').textContent = t.feedbackPrompt;
     document.getElementById('timelineTitleText').textContent = t.timelineTitle;
     document.getElementById('legendBoutText').textContent = t.legendBout;
@@ -169,6 +184,8 @@
       statusText.textContent = t.statusTap;
       livePitchPill.textContent = `${t.pitchPrefix} —`;
       signalPill.textContent = t.pillReady;
+    } else if (currentAnalysis && !currentAnalysis.cryDetected) {
+      showNoDetection(currentAnalysis);
     } else if (currentAnalysis && currentAnalysis.ok) {
       statusText.textContent = t.statusAnalyzed(currentAnalysis.durationSec, currentAnalysis.bouts.length);
       livePitchPill.textContent = currentAnalysis.features.medianPitch
@@ -240,6 +257,7 @@
       isSpeaking = false;
       speakBtn.textContent = t.btnSpeak;
       speakBtn.classList.remove('speaking');
+      speakChecklistBtn.textContent = t.btnSpeak;
       speakChecklistBtn.classList.remove('speaking');
       return;
     }
@@ -254,12 +272,14 @@
         isSpeaking = false;
         speakBtn.textContent = L().btnSpeak;
         speakBtn.classList.remove('speaking');
+        speakChecklistBtn.textContent = L().btnSpeak;
         speakChecklistBtn.classList.remove('speaking');
       },
       () => {
         isSpeaking = false;
         speakBtn.textContent = L().btnSpeak;
         speakBtn.classList.remove('speaking');
+        speakChecklistBtn.textContent = L().btnSpeak;
         speakChecklistBtn.classList.remove('speaking');
         ttsNotice.textContent = L().ttsNoVoice;
         ttsNotice.classList.remove('hidden');
@@ -270,6 +290,7 @@
       isSpeaking = true;
       speakBtn.textContent = t.btnStopSpeak;
       speakBtn.classList.add('speaking');
+      speakChecklistBtn.textContent = t.btnStopSpeak;
       speakChecklistBtn.classList.add('speaking');
     }
   }
@@ -744,6 +765,36 @@
   });
 
   // ---------------- Analysis & Rendering ----------------
+  function setPlaybackMode(mode) {
+    playbackMode = mode === 'raw' ? 'raw' : 'filtered';
+    const useFiltered = playbackMode === 'filtered' && currentFilteredWavUrl;
+    playFilteredBtn.classList.toggle('active', useFiltered);
+    playRawBtn.classList.toggle('active', !useFiltered);
+    playFilteredBtn.setAttribute('aria-pressed', String(useFiltered));
+    playRawBtn.setAttribute('aria-pressed', String(!useFiltered));
+    playbackEl.src = useFiltered ? currentFilteredWavUrl : (currentWavUrl || '');
+  }
+
+  playFilteredBtn.addEventListener('click', () => setPlaybackMode('filtered'));
+  playRawBtn.addEventListener('click', () => setPlaybackMode('raw'));
+
+  function showNoDetection(analysis) {
+    const t = L();
+    const reason = analysis.noDetectionReason || 'no_cry';
+    statusText.textContent = t.noDetectTitle;
+    signalPill.className = 'live-pill warn';
+    signalPill.textContent = t.noDetectTitle;
+    livePitchPill.textContent = `${t.pitchPrefix} —`;
+
+    resultsSection.classList.remove('hidden');
+    noDetectCard.classList.remove('hidden');
+    detectedWrap.classList.add('hidden');
+    noDetectTitle.textContent = t.noDetectTitle;
+    noDetectDesc.textContent = t.noDetectReasons[reason] || t.noDetectReasons.no_cry;
+    noDetectRetryBtn.textContent = t.noDetectRetry;
+    renderStaticWaveform(currentSamples || new Float32Array(128));
+  }
+
   function processBuffer(samples, sampleRate, sourceLabel) {
     const t = L();
     currentSamples = samples;
@@ -753,24 +804,30 @@
       URL.revokeObjectURL(currentWavUrl);
       currentWavUrl = null;
     }
+    if (currentFilteredWavUrl) {
+      URL.revokeObjectURL(currentFilteredWavUrl);
+      currentFilteredWavUrl = null;
+    }
     const wavBlob = DSP.encodeWavBlob(samples, sampleRate);
     currentWavUrl = URL.createObjectURL(wavBlob);
-    playbackEl.src = currentWavUrl;
 
     const analysis = DSP.analyzeAudio(samples, sampleRate);
     currentAnalysis = analysis;
 
-    if (!analysis.ok) {
-      statusText.textContent = t.statusTryAgain;
-      signalPill.className = 'live-pill warn';
-      signalPill.textContent = t.pillTooQuietShort;
-      livePitchPill.textContent = `${t.pitchPrefix} —`;
-      resultsSection.classList.add('hidden');
-      showError(t.errLowSignal);
-      drawIdleWave();
+    if (!analysis.ok || !analysis.cryDetected) {
+      currentClassification = null;
+      showNoDetection(analysis);
       return;
     }
 
+    if (analysis.filteredSamples && analysis.filteredSamples.length > 0) {
+      const fBlob = DSP.encodeWavBlob(analysis.filteredSamples, sampleRate);
+      currentFilteredWavUrl = URL.createObjectURL(fBlob);
+    }
+    setPlaybackMode(currentFilteredWavUrl ? 'filtered' : 'raw');
+
+    noDetectCard.classList.add('hidden');
+    detectedWrap.classList.remove('hidden');
     statusText.textContent = t.statusAnalyzed(analysis.durationSec, analysis.bouts.length);
     signalPill.className = analysis.quality === 'good' ? 'live-pill good' : 'live-pill warn';
     signalPill.textContent = analysis.quality === 'good' ? t.pillClearSignal : analysis.quality.replace('_', ' ');
@@ -823,14 +880,23 @@
     currentClassification = res;
 
     resultsSection.classList.remove('hidden');
+    noDetectCard.classList.add('hidden');
+    detectedWrap.classList.remove('hidden');
     ttsNotice.classList.add('hidden');
     speakBtn.textContent = t.btnSpeak;
     speakBtn.classList.remove('speaking');
+    speakChecklistBtn.textContent = t.btnSpeak;
     speakChecklistBtn.classList.remove('speaking');
 
     confidenceBadge.textContent = t.confidence[res.confidenceKey] || res.confidenceLabel;
     confidenceBadge.className = `result-badge ${res.confidenceLevel}`;
     qualityBadge.textContent = t.snrBoutsBadge(Math.round(analysis.snrDb), analysis.bouts.length);
+    if (analysis.noiseReducedDb && analysis.noiseReducedDb >= 1.0) {
+      noiseFilterBadge.textContent = t.noiseBadge(Math.round(analysis.noiseReducedDb));
+      noiseFilterBadge.classList.remove('hidden');
+    } else {
+      noiseFilterBadge.classList.add('hidden');
+    }
 
     const topMeta = res.meta[res.top];
     const topCatT = t.categories[res.top];
@@ -1109,10 +1175,12 @@
     a.click();
   });
 
-  newRecordingBtn.addEventListener('click', () => {
+  function resetToRecorder() {
     I18n.stopSpeaking();
     isSpeaking = false;
     resultsSection.classList.add('hidden');
+    noDetectCard.classList.add('hidden');
+    detectedWrap.classList.remove('hidden');
     currentAnalysis = null;
     currentClassification = null;
     statusText.textContent = L().statusTap;
@@ -1122,7 +1190,10 @@
     signalPill.textContent = L().pillReady;
     drawIdleWave();
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  });
+  }
+
+  newRecordingBtn.addEventListener('click', resetToRecorder);
+  noDetectRetryBtn.addEventListener('click', resetToRecorder);
 
   telemetryToggle.addEventListener('click', () => {
     const open = telemetryBody.classList.toggle('hidden') === false;

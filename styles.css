@@ -549,6 +549,102 @@ canvas#liveWave {
   border-radius: 999px;
   font-variant-numeric: tabular-nums;
 }
+.noise-badge {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--mint);
+  background: rgba(45, 163, 150, 0.14);
+  border: 1px solid rgba(45, 163, 150, 0.32);
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* No Cry Detected Card */
+.no-detect-card {
+  text-align: center;
+  padding: 30px 24px;
+}
+.no-detect-icon {
+  font-size: 2.5rem;
+  line-height: 1;
+  margin-bottom: 10px;
+}
+.no-detect-title {
+  margin: 0 0 8px;
+  font-size: 1.35rem;
+  font-weight: 800;
+}
+.no-detect-desc {
+  margin: 0 auto 18px;
+  max-width: 480px;
+  font-size: 0.92rem;
+  color: var(--ink-soft);
+  line-height: 1.55;
+}
+.again-btn {
+  background: var(--ink);
+  color: var(--card-solid);
+  border: none;
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  padding: 11px 22px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.again-btn:hover { opacity: 0.9; }
+
+/* Big Suggested Checks Hero Card */
+.checklist-hero {
+  padding: 24px 24px;
+}
+.checklist-hero .card-mini-head h3 {
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+.big-soothe-list {
+  font-size: 1rem;
+  line-height: 1.65;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.big-safety-box {
+  font-size: 0.86rem;
+  line-height: 1.55;
+  padding: 13px 15px;
+}
+
+/* Timeline Audio Mode Switch */
+.timeline-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.audio-mode-switch {
+  display: inline-flex;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px;
+  gap: 2px;
+}
+.mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.mode-btn.active {
+  background: var(--blue-soft);
+  color: var(--blue-deep);
+}
 
 .audio-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .speak-btn {

@@ -135,49 +135,77 @@
 
         <!-- RESULTS SECTION -->
         <section class="results-wrap hidden" id="resultsSection" aria-live="polite" aria-label="Analysis results">
-          <div class="card result-summary-card">
-            <div class="result-header-row">
-              <div class="badge-group">
-                <span class="result-badge" id="confidenceBadge">Analysis</span>
-                <span class="snr-badge" id="qualityBadge">SNR —</span>
-              </div>
-              <div class="audio-actions">
-                <button type="button" class="speak-btn" id="speakBtn">🔊 Read aloud</button>
-                <button type="button" class="text-btn" id="downloadWavBtn">⬇ Save WAV</button>
-                <button type="button" class="text-btn" id="newRecordingBtn">↻ Record new</button>
-              </div>
-            </div>
-
-            <div class="tts-notice hidden" id="ttsNotice"></div>
-            <h2 class="result-headline" id="resultHeadline">—</h2>
-
-            <div class="evidence-chips" id="evidenceChips"></div>
-
-            <div class="bars-list" id="barsList"></div>
-
-            <div class="context-diff hidden" id="contextDiffBox"></div>
-
-            <div class="feedback-bar" id="feedbackBar">
-              <span class="feedback-prompt" id="feedbackPromptText">Did something help? Log outcome to calibrate locally:</span>
-              <div class="feedback-btns" id="feedbackBtns">
-                <button type="button" class="fb-btn" data-cause="hunger">🍼 Fed</button>
-                <button type="button" class="fb-btn" data-cause="tired">🌙 Slept</button>
-                <button type="button" class="fb-btn" data-cause="gas">💨 Burped/Gas</button>
-                <button type="button" class="fb-btn" data-cause="pain">🩹 Discomfort</button>
-                <button type="button" class="fb-btn" data-cause="attention">🤲 Comforted</button>
-              </div>
-            </div>
+          <!-- No Cry Detected State -->
+          <div class="card no-detect-card hidden" id="noDetectCard">
+            <div class="no-detect-icon" aria-hidden="true">🔍</div>
+            <h2 class="no-detect-title" id="noDetectTitle">No baby cry detected</h2>
+            <p class="no-detect-desc" id="noDetectDesc">Only background noise or silence was heard. Hold the mic closer to your baby and record for 6–15 seconds.</p>
+            <button type="button" class="again-btn" id="noDetectRetryBtn">↻ Try again</button>
           </div>
 
-          <div class="results-grid">
-            <!-- Interactive Pitch + Bout Timeline -->
+          <div id="detectedWrap">
+            <!-- 1. Prediction Summary Card -->
+            <div class="card result-summary-card">
+              <div class="result-header-row">
+                <div class="badge-group">
+                  <span class="result-badge" id="confidenceBadge">Analysis</span>
+                  <span class="snr-badge" id="qualityBadge">SNR —</span>
+                  <span class="noise-badge hidden" id="noiseFilterBadge">🧹 Noise filtered</span>
+                </div>
+                <div class="audio-actions">
+                  <button type="button" class="speak-btn" id="speakBtn">🔊 Read aloud</button>
+                  <button type="button" class="text-btn" id="downloadWavBtn">⬇ Save WAV</button>
+                  <button type="button" class="text-btn" id="newRecordingBtn">↻ Record new</button>
+                </div>
+              </div>
+
+              <div class="tts-notice hidden" id="ttsNotice"></div>
+              <h2 class="result-headline" id="resultHeadline">—</h2>
+
+              <div class="evidence-chips" id="evidenceChips"></div>
+
+              <div class="bars-list" id="barsList"></div>
+
+              <div class="context-diff hidden" id="contextDiffBox"></div>
+
+              <div class="feedback-bar" id="feedbackBar">
+                <span class="feedback-prompt" id="feedbackPromptText">Did something help? Log outcome to calibrate locally:</span>
+                <div class="feedback-btns" id="feedbackBtns">
+                  <button type="button" class="fb-btn" data-cause="hunger">🍼 Fed</button>
+                  <button type="button" class="fb-btn" data-cause="tired">🌙 Slept</button>
+                  <button type="button" class="fb-btn" data-cause="gas">💨 Burped/Gas</button>
+                  <button type="button" class="fb-btn" data-cause="pain">🩹 Discomfort</button>
+                  <button type="button" class="fb-btn" data-cause="attention">🤲 Comforted</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 2. BIG Suggested Checks Card (immediately after prediction) -->
+            <div class="card checklist-card checklist-hero">
+              <div class="card-mini-head">
+                <h3 id="checklistTitle">Suggested checks</h3>
+                <button type="button" class="speak-btn" id="speakChecklistBtn">🔊 Read aloud</button>
+              </div>
+              <ul class="soothe-list big-soothe-list" id="sootheList"></ul>
+              <div class="safety-box big-safety-box">
+                <strong id="redFlagsStrong">Red flags:</strong> <span id="redFlagsBody">Seek medical care promptly for fever (&ge; 38&deg;C / 100.4&deg;F in newborns), inconsolable high-pitched crying, breathing difficulty, lethargy, or poor feeding.</span>
+              </div>
+            </div>
+
+            <!-- 3. Cry Bouts & Pitch Contour Card (below Suggested Checks) -->
             <div class="card timeline-card">
               <div class="card-mini-head">
                 <h3 id="timelineTitleText">Cry bouts &amp; pitch contour</h3>
-                <span class="mini-legend">
-                  <span class="dot dot-bout"></span> <span id="legendBoutText">Cry bout</span>
-                  <span class="dot dot-pitch"></span> <span id="legendPitchText">F0 (Hz)</span>
-                </span>
+                <div class="timeline-controls">
+                  <div class="audio-mode-switch" role="group" aria-label="Playback audio mode">
+                    <button type="button" class="mode-btn active" id="playFilteredBtn" aria-pressed="true">🧹 Cry-isolated</button>
+                    <button type="button" class="mode-btn" id="playRawBtn" aria-pressed="false">🎙️ Original</button>
+                  </div>
+                  <span class="mini-legend">
+                    <span class="dot dot-bout"></span> <span id="legendBoutText">Cry bout</span>
+                    <span class="dot dot-pitch"></span> <span id="legendPitchText">F0 (Hz)</span>
+                  </span>
+                </div>
               </div>
               <div class="timeline-shell">
                 <canvas id="timelineCanvas" width="700" height="220" aria-label="Cry amplitude bouts and pitch contour"></canvas>
@@ -186,30 +214,18 @@
               <p class="timeline-caption" id="timelineCaption">Shaded bands mark VAD-detected cry bouts; curve shows YIN fundamental pitch (dashed line = 650 Hz hyperphonation threshold).</p>
             </div>
 
-            <!-- Actionable Soothing Checklist -->
-            <div class="card checklist-card">
-              <div class="card-mini-head">
-                <h3 id="checklistTitle">Suggested checks</h3>
-                <button type="button" class="speak-btn mini" id="speakChecklistBtn">🔊</button>
+            <!-- 4. Technical Telemetry Drawer -->
+            <div class="card telemetry-card">
+              <button type="button" class="disclosure-btn" id="telemetryToggle" aria-expanded="false" aria-controls="telemetryBody">
+                <span id="telemetryToggleText">Inspect acoustic telemetry (14 VAD-gated features)</span>
+                <span class="chev" aria-hidden="true">▾</span>
+              </button>
+              <div class="telemetry-body hidden" id="telemetryBody">
+                <div class="telemetry-grid" id="telemetryGrid"></div>
+                <p class="telemetry-footnote" id="telemetryFootnoteText">
+                  Extracted via 210–3400 Hz cry bandpass + adaptive spectral noise subtraction, hysteresis VAD, YIN pitch estimator (220–1150 Hz), 12 kHz downsampled LPC formants, and 26-band MFCCs — scored by a Logistic Regression + Balanced Extra-Trees ensemble trained on 702 Donate-a-Cry recordings combined with bioacoustic priors. Not a medical diagnostic tool.
+                </p>
               </div>
-              <ul class="soothe-list" id="sootheList"></ul>
-              <div class="safety-box">
-                <strong id="redFlagsStrong">Red flags:</strong> <span id="redFlagsBody">Seek medical care promptly for fever (&ge; 38&deg;C / 100.4&deg;F in newborns), inconsolable high-pitched crying, breathing difficulty, lethargy, or poor feeding.</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Technical Telemetry Drawer -->
-          <div class="card telemetry-card">
-            <button type="button" class="disclosure-btn" id="telemetryToggle" aria-expanded="false" aria-controls="telemetryBody">
-              <span id="telemetryToggleText">Inspect acoustic telemetry (14 VAD-gated features)</span>
-              <span class="chev" aria-hidden="true">▾</span>
-            </button>
-            <div class="telemetry-body hidden" id="telemetryBody">
-              <div class="telemetry-grid" id="telemetryGrid"></div>
-              <p class="telemetry-footnote" id="telemetryFootnoteText">
-                Extracted via 95 Hz Butterworth high-pass filter, adaptive hysteresis VAD, YIN pitch estimator (130–1150 Hz), 12 kHz downsampled LPC formants, and 26-band MFCCs — scored by a Logistic Regression + Balanced Extra-Trees ensemble trained on 702 Donate-a-Cry recordings combined with bioacoustic priors. Not a medical diagnostic tool.
-              </p>
             </div>
           </div>
         </section>
