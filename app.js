@@ -1213,4 +1213,15 @@
   try { savedLang = localStorage.getItem(LANG_KEY) || 'en'; } catch (_) {}
   applyLanguage(savedLang);
   drawIdleWave();
+
+  if (
+    'serviceWorker' in navigator &&
+    window.location &&
+    window.location.protocol.startsWith('http') &&
+    window.location.hostname !== 'appassets.androidplatform.net'
+  ) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
 })();
